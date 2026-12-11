@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta name="theme-color" content="#f8f7f2">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="default">
+    <meta name="apple-mobile-web-app-title" content="Daily">
+    <meta name="description" content="A calm, private tracker for the habits you want to keep.">
+    <link rel="manifest" href="./manifest.webmanifest">
+    <link rel="icon" href="./icon.svg" type="image/svg+xml">
+    <link rel="apple-touch-icon" href="./apple-touch-icon.png">
+    <link rel="stylesheet" href="./styles.css">
+    <title>Daily — build a little, every day</title>
+  </head>
+  <body>
+    <div class="page-shell">
+      <header class="site-header">
+        <a class="brand" href="./" aria-label="Daily home">
+          <img src="./icon.svg" alt="" width="38" height="38">
+          <span>daily<span class="brand-period">.</span></span>
+        </a>
+        <p class="header-note">Small steps, kept.</p>
+      </header>
+
+      <main>
+        <div id="app-message" class="app-message" role="status" aria-live="polite" hidden></div>
+
+        <section id="empty-state" class="empty-state" hidden>
+          <div class="empty-mark" aria-hidden="true">✳</div>
+          <p class="eyebrow">A fresh start</p>
+          <h1>Make room for<br>what matters.</h1>
+          <p class="empty-copy">Choose one small habit. Show up for it today, then do it again tomorrow.</p>
+          <button class="button button-primary" type="button" data-open-form>＋ Add your first habit</button>
+        </section>
+
+        <section id="tracker" hidden>
+          <div class="page-intro">
+            <div>
+              <p class="eyebrow">Your practice</p>
+              <h1>One day at a time.</h1>
+            </div>
+            <time id="today-date" class="today-date"></time>
+          </div>
+
+          <div class="habit-tabs-wrap">
+            <div id="habit-tabs" class="habit-tabs" role="tablist" aria-label="Your habits"></div>
+            <button id="add-habit-button" class="add-tab" type="button" data-open-form aria-label="Add a habit" title="Add a habit">＋</button>
+          </div>
+
+          <div id="habit-panel" class="habit-panel" role="tabpanel"></div>
+        </section>
+
+        <form id="habit-form" class="habit-form" hidden>
+          <div class="form-heading">
+            <div>
+              <p class="eyebrow">Make it yours</p>
+              <h2 id="form-title">Add a habit</h2>
+            </div>
+            <button id="close-form" class="icon-button" type="button" aria-label="Close form">×</button>
+          </div>
+          <label for="habit-name">Habit name</label>
+          <input id="habit-name" name="name" type="text" maxlength="36" placeholder="e.g. Push-ups" autocomplete="off" required>
+          <label for="habit-target">Daily target</label>
+          <input id="habit-target" name="target" type="number" inputmode="numeric" min="1" max="99999" value="10" required>
+          <div class="form-actions">
+            <button id="cancel-form" class="button button-quiet" type="button">Cancel</button>
+            <button class="button button-primary" type="submit">Add habit</button>
+          </div>
+        </form>
+
+        <footer class="site-footer">
+          <span>Your habits stay on this device.</span>
+          <span class="footer-dot" aria-hidden="true">·</span>
+          <span>Made for showing up.</span>
+        </footer>
+      </main>
+    </div>
+    <script src="./app.js" defer></script>
+  </body>
+</html>
