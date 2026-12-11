@@ -1,6 +1,6 @@
 "use strict";
 
-const CACHE_NAME = "daily-static-v1";
+const CACHE_NAME = "daily-static-v3";
 const ASSETS = [
   "./",
   "./index.html",

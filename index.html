@@ -64,11 +64,23 @@
           <input id="habit-name" name="name" type="text" maxlength="36" placeholder="e.g. Push-ups" autocomplete="off" required>
           <label for="habit-target">Daily target</label>
           <input id="habit-target" name="target" type="number" inputmode="numeric" min="1" max="99999" value="10" required>
+          <label for="habit-break-every">Allow a break after this many target-met days <span>(optional)</span></label>
+          <input id="habit-break-every" name="breakEvery" type="number" inputmode="numeric" min="1" max="99999" placeholder="Off">
+          <p class="field-hint">One missed day can preserve your streak after the interval. Breaks do not stack.</p>
           <div class="form-actions">
             <button id="cancel-form" class="button button-quiet" type="button">Cancel</button>
-            <button class="button button-primary" type="submit">Add habit</button>
+            <button id="save-habit" class="button button-primary" type="submit">Add habit</button>
           </div>
         </form>
+
+        <section class="data-tools" aria-label="Data backup">
+          <div class="data-tools-actions">
+            <button id="export-data" class="button button-quiet" type="button">Export backup</button>
+            <button id="import-data" class="button button-quiet" type="button">Import backup</button>
+            <input id="import-file" type="file" accept=".json,application/json" hidden>
+          </div>
+          <p>Back up your habits as a JSON file or restore a previous backup.</p>
+        </section>
 
         <footer class="site-footer">
           <span>Your habits stay on this device.</span>

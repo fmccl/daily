@@ -13,6 +13,7 @@ let data = loadData();
 let activeHabitId = data.habits[0]?.id ?? null;
 let calendarMonth = startOfMonth(new Date());
 let selectedDate = dateKey(new Date());
+let editingHabitId = null;
 
 todayDate.textContent = new Intl.DateTimeFormat(undefined, {
   weekday: "long",
@@ -46,6 +47,9 @@ function loadData() {
           id: habit.id,
           name: habit.name,
           target: habit.target,
+          breakEvery: Number.isInteger(habit.breakEvery) && habit.breakEvery >= 1 && habit.breakEvery <= 99999
+            ? habit.breakEvery
+            : null,
           logs: Object.fromEntries(
             Object.entries(habit.logs).filter(
               ([key, value]) => isValidDateKey(key) && Number.isInteger(value) && value >= 0,
@@ -70,9 +74,117 @@ function saveData() {
   }
 }
 
+function validateImport(parsed) {
+  if (parsed?.version !== 1 || !Array.isArray(parsed.habits)) {
+    throw new Error("This file is not a Daily backup in a supported format.");
+  }
+
+  const ids = new Set();
+  const habits = parsed.habits.map((habit) => {
+    if (
+      !habit ||
+      typeof habit.id !== "string" ||
+      !habit.id ||
+      ids.has(habit.id) ||
+      typeof habit.name !== "string" ||
+      !habit.name.trim() ||
+      habit.name.trim().length > 36 ||
+      !Number.isInteger(habit.target) ||
+      habit.target < 1 ||
+      habit.target > 99999 ||
+      (habit.breakEvery !== undefined &&
+        habit.breakEvery !== null &&
+        (!Number.isInteger(habit.breakEvery) || habit.breakEvery < 1 || habit.breakEvery > 99999)) ||
+      !habit.logs ||
+      typeof habit.logs !== "object" ||
+      Array.isArray(habit.logs)
+    ) {
+      throw new Error("The backup contains an invalid habit.");
+    }
+
+    ids.add(habit.id);
+    const logs = {};
+    for (const [key, value] of Object.entries(habit.logs)) {
+      if (!isValidDateKey(key) || !Number.isInteger(value) || value < 0 || value > 999999) {
+        throw new Error(`The backup contains an invalid log for "${habit.name.trim()}".`);
+      }
+      logs[key] = value;
+    }
+
+    return {
+      id: habit.id,
+      name: habit.name.trim(),
+      target: habit.target,
+      breakEvery: habit.breakEvery ?? null,
+      logs,
+    };
+  });
+
+  return { version: 1, habits };
+}
+
 function showMessage(message) {
   appMessage.textContent = message;
   appMessage.hidden = false;
+}
+
+async function exportData() {
+  const filename = `daily-backup-${dateKey(new Date())}.json`;
+  const contents = JSON.stringify(data, null, 2);
+  const backupFile = new File([contents], filename, { type: "application/json" });
+
+  if (navigator.canShare?.({ files: [backupFile] }) && navigator.share) {
+    try {
+      await navigator.share({ files: [backupFile], title: "Daily backup" });
+      showMessage("Your Daily backup has been exported.");
+    } catch (error) {
+      if (error.name !== "AbortError") showMessage(`Could not export your backup: ${error.message}`);
+    }
+    return;
+  }
+
+  const backup = new Blob([contents], { type: "application/json" });
+  const url = URL.createObjectURL(backup);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  showMessage("Your Daily backup has been exported.");
+}
+
+async function importData(file) {
+  if (file.size > 5 * 1024 * 1024) {
+    showMessage("This backup is larger than the 5 MB import limit.");
+    return;
+  }
+
+  try {
+    const importedData = validateImport(JSON.parse(await file.text()));
+    if (!window.confirm("Import this backup and replace all habits currently saved in Daily? This cannot be undone.")) {
+      return;
+    }
+
+    const previousData = data;
+    data = importedData;
+    if (!saveData()) {
+      data = previousData;
+      return;
+    }
+
+    activeHabitId = data.habits[0]?.id ?? null;
+    calendarMonth = startOfMonth(new Date());
+    selectedDate = dateKey(new Date());
+    habitForm.reset();
+    editingHabitId = null;
+    habitForm.hidden = true;
+    render();
+    showMessage(`Imported ${data.habits.length} ${data.habits.length === 1 ? "habit" : "habits"} successfully.`);
+  } catch (error) {
+    showMessage(`Could not import this backup: ${error.message}`);
+  }
 }
 
 function dateKey(date) {
@@ -114,33 +226,53 @@ function completedCount(habit, key) {
   return habit.logs[key] ?? 0;
 }
 
-function currentStreak(habit) {
-  let cursor = dateFromKey(dateKey(new Date()));
-  if (completedCount(habit, dateKey(cursor)) < habit.target) cursor = shiftDate(cursor, -1);
+function analyzeHabit(habit) {
+  const todayKey = dateKey(new Date());
+  const firstKey = Object.keys(habit.logs).filter((key) => key <= todayKey).sort()[0];
+  const statuses = new Map();
+  if (!firstKey) return { statuses, current: 0, best: 0 };
 
-  let count = 0;
-  while (completedCount(habit, dateKey(cursor)) >= habit.target) {
-    count += 1;
-    cursor = shiftDate(cursor, -1);
-  }
-  return count;
-}
-
-function bestStreak(habit) {
-  const successfulDays = Object.keys(habit.logs)
-    .filter((key) => completedCount(habit, key) >= habit.target)
-    .sort();
+  let cursor = dateFromKey(firstKey);
+  let previousStatus = null;
+  let metSinceBreak = 0;
+  let runLength = 0;
   let best = 0;
-  let run = 0;
-  let previous = null;
+  let current = 0;
 
-  for (const key of successfulDays) {
-    const day = dateFromKey(key);
-    run = previous && dateKey(shiftDate(previous, 1)) === key ? run + 1 : 1;
-    best = Math.max(best, run);
-    previous = day;
+  while (dateKey(cursor) <= todayKey) {
+    const key = dateKey(cursor);
+    const count = completedCount(habit, key);
+    const previousRunLength = runLength;
+    let status;
+
+    if (count >= habit.target) {
+      status = "met";
+      runLength = previousStatus === "met" || previousStatus === "break" ? runLength + 1 : 1;
+      metSinceBreak = previousStatus === "met" || previousStatus === "break"
+        ? metSinceBreak + 1
+        : 1;
+    } else if (
+      habit.breakEvery &&
+      (previousStatus === "met" || previousStatus === "break") &&
+      metSinceBreak >= habit.breakEvery
+    ) {
+      status = "break";
+      runLength += 1;
+      metSinceBreak = 0;
+    } else {
+      status = "missed";
+      runLength = 0;
+      metSinceBreak = 0;
+    }
+
+    statuses.set(key, status);
+    best = Math.max(best, runLength);
+    if (key === todayKey) current = status === "missed" ? previousRunLength : runLength;
+    previousStatus = status;
+    cursor = shiftDate(cursor, 1);
   }
-  return best;
+
+  return { statuses, current, best };
 }
 
 function render() {
@@ -201,15 +333,19 @@ function handleTabKeydown(event) {
 
 function renderHabitPanel() {
   const habit = activeHabit();
+  const analysis = analyzeHabit(habit);
   const todayKey = dateKey(new Date());
   const count = completedCount(habit, todayKey);
   const progress = Math.min(100, Math.round((count / habit.target) * 100));
   const selectedCount = completedCount(habit, selectedDate);
   const selectedDay = dateFromKey(selectedDate);
   const isSelectedFuture = selectedDate > todayKey;
+  const selectedDayStatus = analysis.statuses.get(selectedDate);
   const selectedStatus = isSelectedFuture
     ? "is in the future"
-    : selectedCount >= habit.target
+    : selectedDayStatus === "break"
+      ? "break day, streak maintained"
+      : selectedCount >= habit.target
       ? "met the target"
       : "did not meet the target";
 
@@ -218,9 +354,12 @@ function renderHabitPanel() {
     <div class="habit-heading">
       <div>
         <h2>${escapeHtml(habit.name)}</h2>
-        <p class="target-label">Daily target: ${habit.target.toLocaleString()}</p>
+        <p class="target-label">Daily target: ${habit.target.toLocaleString()}${habit.breakEvery ? ` · Break every ${habit.breakEvery.toLocaleString()} target-met days` : ""}</p>
       </div>
-      <button class="text-button" type="button" data-remove-habit>Remove habit</button>
+      <div class="habit-actions">
+        <button class="text-button" type="button" data-edit-habit>Edit habit</button>
+        <button class="text-button" type="button" data-remove-habit>Remove habit</button>
+      </div>
     </div>
     <div class="overview-grid">
       <section class="card today-card" aria-label="Today's progress">
@@ -246,12 +385,12 @@ function renderHabitPanel() {
       <section class="card streak-card" aria-label="Streaks">
         <div>
           <p class="streak-label">CURRENT STREAK</p>
-          <p class="streak-current">${currentStreak(habit)}</p>
-          <span class="streak-unit">${currentStreak(habit) === 1 ? "day in a row" : "days in a row"}</span>
+          <p class="streak-current">${analysis.current}</p>
+          <span class="streak-unit">${analysis.current === 1 ? "day in a row" : "days in a row"}</span>
         </div>
         <div>
           <div class="streak-divider"></div>
-          <div class="streak-row"><span>Personal best</span><strong class="streak-best">${bestStreak(habit)} days</strong></div>
+          <div class="streak-row"><span>Personal best</span><strong class="streak-best">${analysis.best} days</strong></div>
         </div>
       </section>
     </div>
@@ -265,11 +404,12 @@ function renderHabitPanel() {
         </div>
       </div>
       <div class="calendar-grid" role="grid" aria-label="${formatDate(calendarMonth, { month: "long", year: "numeric" })}">
-        ${renderCalendar(habit)}
+        ${renderCalendar(habit, analysis.statuses)}
       </div>
       <div class="calendar-legend" aria-label="Calendar key">
         <span class="legend-item"><i class="legend-swatch"></i>Target met</span>
         <span class="legend-item"><i class="legend-swatch missed"></i>Target missed</span>
+        <span class="legend-item"><i class="legend-swatch break"></i>Break day</span>
         <span class="legend-item"><i class="legend-swatch today"></i>Today</span>
       </div>
       <div class="day-detail" aria-live="polite">
@@ -279,6 +419,7 @@ function renderHabitPanel() {
     </section>
   `;
 
+  habitPanel.querySelector("[data-edit-habit]").addEventListener("click", openEditForm);
   habitPanel.querySelector("[data-remove-habit]").addEventListener("click", removeActiveHabit);
   habitPanel.querySelector("[data-save-total]").addEventListener("click", saveTodayTotal);
   habitPanel.querySelector("#today-total").addEventListener("keydown", (event) => {
@@ -304,7 +445,7 @@ function renderHabitPanel() {
   });
 }
 
-function renderCalendar(habit) {
+function renderCalendar(habit, statuses) {
   const year = calendarMonth.getFullYear();
   const month = calendarMonth.getMonth();
   const firstWeekday = new Date(year, month, 1).getDay();
@@ -318,11 +459,26 @@ function renderCalendar(habit) {
     const key = dateKey(new Date(year, month, day, 12));
     const count = completedCount(habit, key);
     const isFuture = key > todayKey;
-    const isMet = !isFuture && count >= habit.target;
-    const statusClass = isMet ? "is-met" : isFuture ? "is-future" : key === todayKey ? "is-today" : "is-missed";
+    const status = statuses.get(key);
+    const statusClass = isFuture
+      ? "is-future"
+      : status === "met"
+        ? "is-met"
+        : status === "break"
+          ? "is-break"
+          : key === todayKey
+            ? "is-today"
+            : "is-missed";
     const selectedClass = key === selectedDate ? "is-selected" : "";
     const title = `${formatDate(dateFromKey(key), { month: "long", day: "numeric", year: "numeric" })}: ${count} of ${habit.target}`;
-    html += `<button class="calendar-day ${statusClass} ${selectedClass}" type="button" role="gridcell" data-date="${key}" aria-label="${title}${isMet ? ", target met" : isFuture ? "" : ", target missed"}" ${isFuture ? "disabled" : ""}><span>${day}</span><span class="day-count">${count ? count.toLocaleString() : "&nbsp;"}</span></button>`;
+    const statusLabel = status === "met"
+      ? ", target met"
+      : status === "break"
+        ? ", break day; streak maintained"
+        : isFuture
+          ? ""
+          : ", target missed";
+    html += `<button class="calendar-day ${statusClass} ${selectedClass}" type="button" role="gridcell" data-date="${key}" aria-label="${title}${statusLabel}" ${isFuture ? "disabled" : ""}><span>${day}</span><span class="day-count">${count ? count.toLocaleString() : "&nbsp;"}</span></button>`;
   }
   return html;
 }
@@ -367,6 +523,24 @@ function removeActiveHabit() {
 }
 
 function openForm() {
+  editingHabitId = null;
+  habitForm.reset();
+  document.querySelector("#form-title").textContent = "Add a habit";
+  document.querySelector("#save-habit").textContent = "Add habit";
+  emptyState.hidden = true;
+  tracker.hidden = true;
+  habitForm.hidden = false;
+  document.querySelector("#habit-name").focus();
+}
+
+function openEditForm() {
+  const habit = activeHabit();
+  editingHabitId = habit.id;
+  document.querySelector("#form-title").textContent = "Edit habit";
+  document.querySelector("#save-habit").textContent = "Save changes";
+  document.querySelector("#habit-name").value = habit.name;
+  document.querySelector("#habit-target").value = habit.target;
+  document.querySelector("#habit-break-every").value = habit.breakEvery ?? "";
   emptyState.hidden = true;
   tracker.hidden = true;
   habitForm.hidden = false;
@@ -375,6 +549,7 @@ function openForm() {
 
 function closeForm() {
   habitForm.reset();
+  editingHabitId = null;
   habitForm.hidden = true;
   tracker.hidden = data.habits.length === 0;
   emptyState.hidden = data.habits.length !== 0;
@@ -393,13 +568,48 @@ function escapeHtml(value) {
 document.querySelectorAll("[data-open-form]").forEach((button) => button.addEventListener("click", openForm));
 document.querySelector("#close-form").addEventListener("click", closeForm);
 document.querySelector("#cancel-form").addEventListener("click", closeForm);
+document.querySelector("#export-data").addEventListener("click", exportData);
+document.querySelector("#import-data").addEventListener("click", () => {
+  document.querySelector("#import-file").click();
+});
+document.querySelector("#import-file").addEventListener("change", (event) => {
+  const [file] = event.currentTarget.files;
+  if (file) importData(file);
+  event.currentTarget.value = "";
+});
 
 habitForm.addEventListener("submit", (event) => {
   event.preventDefault();
   const name = document.querySelector("#habit-name").value.trim();
   const target = Number(document.querySelector("#habit-target").value);
-  if (!name || !Number.isInteger(target) || target < 1 || target > 99999) {
-    showMessage("Add a habit name and a whole-number target from 1 to 99,999.");
+  const breakValue = document.querySelector("#habit-break-every").value;
+  const breakEvery = breakValue === "" ? null : Number(breakValue);
+  if (
+    !name ||
+    !Number.isInteger(target) ||
+    target < 1 ||
+    target > 99999 ||
+    (breakEvery !== null && (!Number.isInteger(breakEvery) || breakEvery < 1 || breakEvery > 99999))
+  ) {
+    showMessage("Enter a habit name, a target from 1 to 99,999, and an optional break interval from 1 to 99,999.");
+    return;
+  }
+
+  if (editingHabitId) {
+    const habit = data.habits.find((item) => item.id === editingHabitId);
+    const previous = { name: habit.name, target: habit.target, breakEvery: habit.breakEvery };
+    habit.name = name;
+    habit.target = target;
+    habit.breakEvery = breakEvery;
+    if (saveData()) {
+      habitForm.reset();
+      editingHabitId = null;
+      habitForm.hidden = true;
+      tracker.hidden = false;
+      render();
+    } else {
+      Object.assign(habit, previous);
+    }
     return;
   }
 
@@ -407,6 +617,7 @@ habitForm.addEventListener("submit", (event) => {
     id: globalThis.crypto?.randomUUID?.() ?? `habit-${Date.now()}-${Math.random().toString(36).slice(2)}`,
     name,
     target,
+    breakEvery,
     logs: {},
   };
   data.habits.push(habit);

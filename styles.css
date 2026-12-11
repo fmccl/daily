@@ -236,6 +236,12 @@ h2 {
   color: #8e433b;
 }
 
+.habit-actions {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
 .overview-grid {
   display: grid;
   grid-template-columns: minmax(0, 1.55fr) minmax(220px, 0.9fr);
@@ -551,6 +557,15 @@ h2 {
   color: #725d4b;
 }
 
+.calendar-day.is-break {
+  background: #f4df91;
+  color: #66551f;
+}
+
+.calendar-day.is-break .day-count {
+  color: #756321;
+}
+
 .calendar-day.is-today:not(.is-met) {
   border-color: var(--orange);
 }
@@ -588,6 +603,10 @@ h2 {
 
 .legend-swatch.missed {
   background: #f4eee8;
+}
+
+.legend-swatch.break {
+  background: #f4df91;
 }
 
 .legend-swatch.today {
@@ -643,6 +662,18 @@ h2 {
   color: #58635a;
   font-size: 12px;
   font-weight: 600;
+}
+
+.habit-form label span {
+  color: var(--muted);
+  font-weight: 400;
+}
+
+.field-hint {
+  margin: 7px 0 0;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.5;
 }
 
 .habit-form input {
@@ -705,6 +736,28 @@ h2 {
   background: #fff4ea;
   color: #755035;
   font-size: 13px;
+}
+
+.data-tools {
+  margin: 28px 0 0;
+  text-align: center;
+}
+
+.data-tools-actions {
+  display: flex;
+  justify-content: center;
+  gap: 8px;
+}
+
+.data-tools .button {
+  min-height: 39px;
+  font-size: 12px;
+}
+
+.data-tools p {
+  margin: 9px 0 0;
+  color: #9a9e95;
+  font-size: 11px;
 }
 
 .site-footer {
